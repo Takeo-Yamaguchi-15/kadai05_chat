@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>Firebase:v9:Chatアプリ</title>
+
+<!-- LINE風スタイル -->
+<style>
+/* 画面全体のフォントと背景色 */
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif; /* 日本語フォントを含むフォントスタック */
+  background:#e5ddd5; /* ページ全体の背景色を淡いベージュに */
+}
+
+/* メッセージ表示領域 */
+#output {
+  overflow:auto; /* 内容がはみ出たときにスクロール */
+  height:300px;  /* 表示領域の高さを300pxに固定 */
+  padding:12px;  /* 内側に12pxの余白 */
+  background:#e5ddd5; /* トークエリアの背景色をページと同じ色に */
+}
+
+/* 1件のメッセージ行（左or右寄せの器） */
+.msg {
+  display:flex; /* 子要素を横並びにするためFlexbox */
+  gap:6px;      /* 子要素の間隔を6px */
+  margin:6px 0; /* メッセージ同士の上下に6pxの余白 */
+}
+
+.msg.other {
+  justify-content:flex-start; /* 相手側メッセージを左寄せに配置 */
+}
+
+.msg.me {
+  justify-content:flex-end; /* 自分のメッセージを右寄せに配置 */
+}
+
+/* 吹き出し本体 */
+.bubble {
+  max-width:70%;                         /* 吹き出しの最大幅を親の70%に制限して横に伸びすぎないように */
+  padding:8px 12px;                      /* 吹き出し内側の余白を上下8px・左右12px */
+  border-radius:18px;                    /* 角を大きく丸めて吹き出しらしい形に */
+  line-height:1.45;                      /* 行間を1.45にして読みやすく */
+  box-shadow:0 1px 1px rgba(0,0,0,.12);  /* うっすら影を付けて浮いて見せる */
+  word-break:break-word;                 /* 長い単語やURLでも途中で折り返してはみ出しを防ぐ */
+}
+
+.other .bubble {
+  background:#fff;            /* 相手側の吹き出しの背景色を白に */
+  border-top-left-radius:6px; /* 左上角だけ少し鋭くして向きの違いを出す */
+}
+
+.me .bubble {
+  background:#9fe87a;          /* 自分の吹き出しの背景色をLINE風の緑に */
+  border-top-right-radius:6px; /* 右上角だけ少し鋭くして向きの違いを出す */
+}
+
+/* 名前とメタ情報（時刻など） */
+.name {
+  font-size:12px;  /* 名前は本文より小さめの文字サイズに */
+  color:#666;      /* 目立ちすぎないダークグレーで表示 */
+  margin-bottom:2px; /* 名前と本文の間に2pxの余白 */
+}
+
+.meta {
+  font-size:11px;   /* メタ情報はさらに小さい文字で表示 */
+  opacity:.7;       /* 透明度を少し下げて主張を弱める */
+  margin-top:3px;   /* 本文の下に3pxの余白 */
+  text-align:right; /* 吹き出し内の右端に時刻などを揃える */
+}
+
+/* 削除ボタン（ゴミ箱） */
+.delete {
+  display:none;        /* 通常は非表示に*/
+  align-self:flex-end; /* 行の下端（吹き出し下側）に揃える */
+  border:none;         /* ボタンの枠線を消す */
+  background:none;     /* ボタンの背景を消す */
+  cursor:pointer;      /* ホバー時にポインター（手）カーソルに */
+  font-size:14px;      /* アイコンが見やすいサイズに */
+}
+
+.me:hover .delete {
+  display:inline-block; /* 自分のメッセージにマウスを乗せたときだけ削除ボタンを表示 */
+}
+</style>
+</head>
+<body>
+
+<!-- コンテンツ表示画面 -->
+<div>
+  <div> 名前：<input type="text" id="uname"> </div>
+  <div>
+    <textarea id="text" cols="30" rows="10"></textarea>
+    <button id="send">送信</button>
+  </div>
+  <div id="output" style="overflow: auto; height: 300px;"></div>
+</div>
+<!--/ コンテンツ表示画面 -->
+
+<!-- JQuery -->
+<script src="https://ajax.googleapis.com/ajax/libs/jquery/3.6.0/jquery.min.js"></script>
+
+<!-- Firebase（ESM） -->
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js";
+  import { getDatabase, ref, push, set, onChildAdded, remove, onChildRemoved } 
+    from "https://www.gstatic.com/firebasejs/11.9.1/firebase-database.js";
+  // ★差分(認証): 追加
+  import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.9.1/firebase-auth.js";
+
+  // Firebase 設定
+  const firebaseConfig = {
+    apiKey: "AIzaSyASCkz596aFPUA7LTNt_LjH_ojbzEJhSEw",
+    authDomain: "test01-b4d64.firebaseapp.com",
+    projectId: "test01-b4d64",
+    storageBucket: "test01-b4d64.firebasestorage.app",
+    messagingSenderId: "64808682234",
+    appId: "1:64808682234:web:f42c88bdaedabe4e2ebf43"
+    // 必要なら databaseURL を追加してください（接続先に合わせる）
+  };
+
+  // Initialize Firebase
+  const app = initializeApp(firebaseConfig);
+
+  // 匿名サインイン（Rulesで auth!=null を要求するため）
+  const auth = getAuth(app);
+  signInAnonymously(auth).catch(e => console.error("anon auth error:", e));
+
+  const db = getDatabase(app);
+  const dbRef = ref(db, "chat"); // データが入る場所
+
+  // 送信イベント
+  $("#send").on("click", function(){
+    const msg = {
+      date : new Date().toLocaleString(),
+      uname: $("#uname").val(),
+      text : $("#text").val()
+    };
+    if(!msg.text || !msg.text.trim()) return; // 最低限のバリデーション
+
+    const newPostRef = push(dbRef);
+    set(newPostRef, msg);
+
+    // 入力クリア＆スクロール
+    $("#text").val("").focus();
+    scrollToBottom();
+  });
+
+  // 受信イベント（LINE風バブル＋XSS対策）
+  onChildAdded(dbRef, function(data){
+    const msg = data.val();
+    const key = data.key;
+    const isMe = msg.uname === $("#uname").val();
+
+    const $row = $("<div>").addClass("msg").addClass(isMe ? "me" : "other").attr("id", "msg-" + key);
+    const $bubble = $("<div>").addClass("bubble");
+
+    const $name = $("<div>").addClass("name").text(msg.uname || "名無しさん");
+    const $text = $("<div>").addClass("text").text(msg.text || "");
+    const $meta = $("<div>").addClass("meta").text(msg.date || "");
+
+    $bubble.append($name, $text, $meta);
+    $row.append($bubble);
+
+    // 自分のメッセージにだけ削除ボタン
+    if (isMe) {
+      const $del = $("<button>").addClass("delete").attr("data-key", key).attr("title", "削除").text("🗑️");
+      $row.append($del);
+    }
+    $("#output").append($row);
+    scrollToBottom();
+  });
+
+  // 削除ボタン（イベント委譲）
+  $("#output").on("click", ".delete", function(){
+    const key = $(this).data("key");
+    if (confirm("このメッセージを削除しますか？")) {
+      remove(ref(db, "chat/" + key));
+    }
+  });
+
+  // DB側で削除されたらUIからも消す
+  onChildRemoved(dbRef, function(data){
+    $("#msg-" + data.key).remove();
+  });
+
+  // 最下部へスクロール
+  function scrollToBottom(){
+    const el = $("#output")[0];
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }
+</script>
+
+</body>
+</html>
